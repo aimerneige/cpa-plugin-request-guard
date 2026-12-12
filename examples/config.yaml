@@ -1,0 +1,104 @@
+# CLIProxyAPI v8 config excerpt for cpa-plugin-request-guard.
+# The plugin ID is the library filename: plugins/linux/amd64/request-guard.so -> "request-guard".
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    request-guard:
+      enabled: true
+      priority: 1
+
+      # Start with observe to collect the real request distribution, then switch to reject.
+      mode: observe            # reject (default) | observe
+      log: violations          # none | violations (default) | all
+      reject_invalid_json: true
+      # on_internal_error: reject   # default: reject in reject mode, allow in observe mode
+      # after_auth_terminate_scope: request   # request (default) | credential
+      # expose_details: true
+
+      # Global budget and switches, inherited by every profile.
+      # Unset = inherit / unlimited, 0 = disabled, negative = config error,
+      # a value equal to the limit is allowed.
+      limits:
+        max_request_bytes: 8388608
+      tools:
+        # Global deny lists are combined with profile deny lists and cannot be lifted by a profile.
+        deny:
+          - "mcp__codex_apps__finances___*"
+          - "mcp__codex_apps__health___*"
+
+      # Caller groups: sha256 caller scopes of client API keys (go run ./cmd/caller-scope).
+      callers:
+        agents:
+          - "0000000000000000000000000000000000000000000000000000000000000000"
+
+      profiles:
+        default:
+          limits:
+            max_request_bytes: 4194304
+
+        chat:
+          capabilities:
+            allow_system_prompt: true
+            allow_tools: false
+          limits:
+            max_request_bytes: 262144
+            max_system_bytes: 16384
+
+        coding:
+          capabilities:
+            allow_system_prompt: true
+            allow_tools: true
+          limits:
+            max_request_bytes: 2097152
+            max_system_bytes: 65536
+            max_message_count: 256
+            max_message_bytes: 1048576
+            max_tools: 64
+            max_tool_schema_bytes: 131072
+            max_single_tool_bytes: 16384
+            max_tool_result_bytes: 524288
+            max_estimated_input_tokens: 128000
+
+        full-agent:
+          capabilities:
+            allow_system_prompt: true
+            allow_tools: true
+          limits:
+            max_request_bytes: 8388608
+            max_tools: 512
+            max_tool_schema_bytes: 1048576
+
+        # Upstream that only speaks plain chat (example for an after-auth rule).
+        plain-upstream:
+          capabilities:
+            allow_tools: false
+            allow_images: false
+            allow_audio: false
+            allow_reasoning: false
+
+      # First match wins. No match -> profile "default".
+      # Put rules that use to_formats / upstream_models / auth_ids last: they can only be
+      # decided after credential selection, so they defer everything below them.
+      rules:
+        - name: trusted-agents
+          match:
+            callers: [agents]
+          profile: full-agent
+
+        - name: restricted-chat
+          match:
+            models: ["chat-*"]
+          profile: chat
+
+        - name: coding-models
+          match:
+            models: ["coding-*"]
+            protocols: [responses, anthropic]
+          profile: coding
+
+        - name: plain-openai-compatible
+          match:
+            models: ["legacy-*"]
+            to_formats: [openai]
+          profile: plain-upstream
