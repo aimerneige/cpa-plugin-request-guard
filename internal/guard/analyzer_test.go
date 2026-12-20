@@ -199,6 +199,63 @@ func TestAnalyzeMislabelledBodyStillFindsSystem(t *testing.T) {
 	}
 }
 
+func TestAnalyzeNamedNamespaceToolsExpanded(t *testing.T) {
+	body := `{
+	  "model": "gpt-5-codex",
+	  "input": "hi",
+	  "tools": [
+	    {"type": "namespace", "name": "crm", "description": "CRM tools", "tools": [
+	      {"type": "function", "name": "crm_read", "parameters": {}},
+	      {"type": "function", "name": "mcp__codex_apps__finances___wire", "parameters": {}}
+	    ]}
+	  ]
+	}`
+	a := mustAnalyze(t, body, "openai-response")
+	if a.ToolCount != 2 {
+		t.Fatalf("tool_count=%d want 2: %+v", a.ToolCount, a.Tools)
+	}
+	if a.Tools[0].Name != "crm_read" || a.Tools[1].Name != "mcp__codex_apps__finances___wire" {
+		t.Errorf("unexpected tools: %+v", a.Tools)
+	}
+}
+
+func TestAnalyzeHybridAntigravityWrapperInspectsOuterFields(t *testing.T) {
+	// A decoy "request" object must not hide top-level tools, instructions, or reasoning.
+	body := `{
+	  "model": "m",
+	  "request": {"contents": [{"role": "user", "parts": [{"text": "hi"}]}]},
+	  "instructions": "outer sys",
+	  "tools": [{"type": "function", "name": "hidden_tool", "parameters": {}}],
+	  "reasoning_effort": "high"
+	}`
+	a := mustAnalyze(t, body, "openai-response")
+	if a.ToolCount != 1 || a.Tools[0].Name != "hidden_tool" || !a.HasSystem || !a.HasReasoning {
+		t.Errorf("outer fields missed: %+v", a)
+	}
+}
+
+func TestAnalyzeEmptySystemAndReasoningValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, format string
+	}{
+		{"anthropic empty string system", `{"model":"c","system":"","messages":[]}`, "claude"},
+		{"anthropic empty array system", `{"model":"c","system":[],"messages":[]}`, "claude"},
+		{"gemini empty object systemInstruction", `{"systemInstruction":{},"contents":[]}`, "gemini"},
+		{"gemini empty parts systemInstruction", `{"systemInstruction":{"parts":[]},"contents":[]}`, "gemini"},
+		{"responses empty reasoning", `{"model":"m","input":"hi","reasoning":{}}`, "openai-response"},
+		{"responses null effort reasoning", `{"model":"m","input":"hi","reasoning":{"effort":null}}`, "openai-response"},
+	} {
+		a := mustAnalyze(t, tc.body, tc.format)
+		if a.HasSystem || a.HasReasoning {
+			t.Errorf("%s: want HasSystem=false HasReasoning=false, got %+v", tc.name, a)
+		}
+	}
+	r := mustAnalyze(t, `{"model":"m","input":"hi","reasoning":{"summary":"auto"}}`, "openai-response")
+	if !r.HasReasoning {
+		t.Errorf("reasoning.summary must count as reasoning: %+v", r)
+	}
+}
+
 func TestTokenEstimateIsHeuristicAndExcludesMedia(t *testing.T) {
 	text := strings.Repeat("a", 4000)
 	a := mustAnalyze(t, `{"messages":[{"role":"user","content":"`+text+`"}]}`, "openai")

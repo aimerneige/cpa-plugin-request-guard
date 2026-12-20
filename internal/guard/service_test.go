@@ -413,3 +413,60 @@ func TestDuplicateKeysRejected(t *testing.T) {
 		t.Errorf("unexpected: %v", err)
 	}
 }
+
+func TestExposeDetailsFalseRedactsProfileRuleAndTools(t *testing.T) {
+	logs := &capturedLog{}
+	s := NewService(logs.log)
+	register(t, s, "plugin.register", `
+expose_details: false
+profiles:
+  secret-profile:
+    capabilities: {allow_images: false}
+    limits: {max_single_tool_bytes: 10}
+    tools:
+      deny: ["secret_internal_*"]
+rules:
+  - name: secret-rule
+    match: {models: ["m"]}
+    profile: secret-profile
+`, 12)
+	// 1. Denied tool (primary) + single tool + capability
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}],"tools":[{"type":"function","function":{"name":"secret_internal_tool","parameters":{"type":"object"}}}]}`)
+	resp := intercept(t, s, "request.intercept_before", pluginapi.RequestInterceptRequest{
+		RequestID: "ed1", SourceFormat: "openai", RequestedModel: "m", Body: body,
+	})
+	if !resp.Terminate || resp.StatusCode != 403 {
+		t.Fatalf("want 403, got %+v", resp)
+	}
+	if resp.ResponseHeaders.Get("X-Request-Guard-Rule") != "" || resp.ResponseHeaders.Get("X-Request-Guard-Profile") != "" {
+		t.Errorf("headers leaked rule/profile: %v", resp.ResponseHeaders)
+	}
+	msg := string(resp.ResponseBody)
+	for _, leak := range []string{"secret-rule", "secret-profile", "secret_internal_tool", "secret_internal_*", "Also:"} {
+		if strings.Contains(msg, leak) {
+			t.Errorf("expose_details=false leaked %q in %s", leak, msg)
+		}
+	}
+	// Logs still retain the full details for operators.
+	if logs.count("secret_internal_tool") == 0 || logs.count("secret-profile") == 0 {
+		t.Errorf("operator logs must keep details")
+	}
+
+	// 2. Unsupported capability alone must not leak profile name.
+	imgBody := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]}`)
+	resp2 := intercept(t, s, "request.intercept_before", pluginapi.RequestInterceptRequest{
+		RequestID: "ed2", SourceFormat: "openai", RequestedModel: "m", Body: imgBody,
+	})
+	if !resp2.Terminate || strings.Contains(string(resp2.ResponseBody), "secret-profile") {
+		t.Errorf("capability message leaked profile: %s", resp2.ResponseBody)
+	}
+
+	// 3. Single tool size limit alone must not leak tool name.
+	bigToolBody := []byte(`{"model":"m","messages":[],"tools":[{"type":"function","function":{"name":"private_big_tool","parameters":{"type":"object"}}}]}`)
+	resp3 := intercept(t, s, "request.intercept_before", pluginapi.RequestInterceptRequest{
+		RequestID: "ed3", SourceFormat: "openai", RequestedModel: "m", Body: bigToolBody,
+	})
+	if !resp3.Terminate || strings.Contains(string(resp3.ResponseBody), "private_big_tool") {
+		t.Errorf("single tool limit leaked tool name: %s", resp3.ResponseBody)
+	}
+}

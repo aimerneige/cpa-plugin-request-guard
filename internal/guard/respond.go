@@ -70,11 +70,14 @@ func errorResponse(cfg *Config, sourceFormat string, d Decision) (int, http.Head
 }
 
 func buildMessage(cfg *Config, d Decision, primary Violation) string {
+	if cfg != nil && !cfg.ExposeDetails {
+		if primary.PublicMessage != "" {
+			return primary.PublicMessage
+		}
+		return primary.Message
+	}
 	var b strings.Builder
 	b.WriteString(primary.Message)
-	if cfg != nil && !cfg.ExposeDetails {
-		return b.String()
-	}
 	others := 0
 	for _, v := range d.Violations {
 		if v.Code == primary.Code && v.Message == primary.Message {

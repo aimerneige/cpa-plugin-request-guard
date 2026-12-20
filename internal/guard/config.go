@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -301,15 +302,15 @@ func compileConfig(rc RawConfig) (*Config, error) {
 		cfg.ExposeDetails = *rc.ExposeDetails
 	}
 	if v := rc.TokenEstimate.ASCIIBytesPerToken; v != nil {
-		if *v <= 0 {
-			errs = append(errs, errors.New("token_estimate.ascii_bytes_per_token must be > 0"))
+		if math.IsNaN(*v) || math.IsInf(*v, 0) || *v <= 0 {
+			errs = append(errs, errors.New("token_estimate.ascii_bytes_per_token must be finite and > 0"))
 		} else {
 			cfg.ASCIIBytesPerToken = *v
 		}
 	}
 	if v := rc.TokenEstimate.NonASCIIRunesPerToken; v != nil {
-		if *v <= 0 {
-			errs = append(errs, errors.New("token_estimate.non_ascii_runes_per_token must be > 0"))
+		if math.IsNaN(*v) || math.IsInf(*v, 0) || *v <= 0 {
+			errs = append(errs, errors.New("token_estimate.non_ascii_runes_per_token must be finite and > 0"))
 		} else {
 			cfg.NonASCIIRunesPerToken = *v
 		}
@@ -373,6 +374,13 @@ func compileConfig(rc RawConfig) (*Config, error) {
 			}
 			seenNames[r.Name] = true
 		}
+		errs = append(errs, validateNonEmptyStrings(label+".match.models", r.Match.Models)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.upstream_models", r.Match.UpstreamModels)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.auth_ids", r.Match.AuthIDs)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.paths", r.Match.Paths)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.from_formats", r.Match.FromFormats)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.protocols", r.Match.Protocols)...)
+		errs = append(errs, validateNonEmptyStrings(label+".match.to_formats", r.Match.ToFormats)...)
 		cr := compiledRule{
 			name:           r.Name,
 			deny:           r.Deny,
@@ -466,6 +474,16 @@ func validatePatterns(prefix string, t ToolPolicy) []error {
 	for _, p := range append(append([]string(nil), t.Allow...), t.Deny...) {
 		if strings.TrimSpace(p) == "" {
 			errs = append(errs, fmt.Errorf("%s: empty tool pattern", prefix))
+		}
+	}
+	return errs
+}
+
+func validateNonEmptyStrings(prefix string, values []string) []error {
+	var errs []error
+	for _, v := range values {
+		if strings.TrimSpace(v) == "" {
+			errs = append(errs, fmt.Errorf("%s: empty match value", prefix))
 		}
 	}
 	return errs

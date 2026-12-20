@@ -111,6 +111,7 @@ check() {
 	[ "$status" = "$want" ] || ok=0
 	grep -q -- "$substr" "$WORK/out.json" || ok=0
 	if [ "$want" != 200 ] && [ "$after" != "$before" ]; then ok=0; fi
+	if [ "$want" != 200 ] && ! grep -qi '^x-should-retry:[[:space:]]*false' "$WORK/out.headers"; then ok=0; fi
 	if [ $ok = 1 ]; then
 		PASS=$((PASS + 1))
 		printf 'PASS %-46s %s upstream_hits %s->%s\n' "$name" "$status" "$before" "$after"
@@ -138,7 +139,6 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["model"]="legacy-
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["model"]="legacy-mock"; json.dump(d,open(sys.argv[2],"w"))' "$R/chat_plain.json" "$R/legacy_plain.json"
 check "after-auth to_formats rule: stream rejected" /v1/chat/completions client-key-a "$R/legacy_stream.json" 400 '"param":"stream"'
 check "after-auth to_formats rule: non-stream ok" /v1/chat/completions client-key-a "$R/legacy_plain.json" 200 '"ok"'
-grep -qi 'x-should-retry: false' "$WORK/out.headers" 2>/dev/null || true
 
 echo "== hot reload to observe mode"
 write_config observe

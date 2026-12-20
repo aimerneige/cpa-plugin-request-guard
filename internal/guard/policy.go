@@ -51,14 +51,15 @@ const (
 
 // Violation is one failed check.
 type Violation struct {
-	Code     string   `json:"code"`
-	Status   int      `json:"status"`
-	Param    string   `json:"param,omitempty"`
-	Message  string   `json:"message"`
-	Measured int64    `json:"measured,omitempty"`
-	Limit    int64    `json:"limit,omitempty"`
-	Tools    []string `json:"tools,omitempty"`
-	Pattern  string   `json:"pattern,omitempty"`
+	Code          string   `json:"code"`
+	Status        int      `json:"status"`
+	Param         string   `json:"param,omitempty"`
+	Message       string   `json:"message"`
+	PublicMessage string   `json:"-"`
+	Measured      int64    `json:"measured,omitempty"`
+	Limit         int64    `json:"limit,omitempty"`
+	Tools         []string `json:"tools,omitempty"`
+	Pattern       string   `json:"pattern,omitempty"`
 }
 
 // Decision is the result of evaluating one request in one phase.
@@ -201,7 +202,8 @@ func (p *compiledProfile) check(ctx RequestContext, a *Analysis) []Violation {
 		if used && !allowed {
 			out = append(out, Violation{
 				Code: CodeUnsupportedCapability, Status: http.StatusBadRequest, Param: param,
-				Message: fmt.Sprintf("%s is not supported by the selected upstream policy (profile %q).", what, p.name),
+				Message:       fmt.Sprintf("%s is not supported by the selected upstream policy (profile %q).", what, p.name),
+				PublicMessage: fmt.Sprintf("%s is not supported by the selected upstream policy.", what),
 			})
 		}
 	}
@@ -240,7 +242,8 @@ func (p *compiledProfile) check(ctx RequestContext, a *Analysis) []Violation {
 			out = append(out, Violation{
 				Code: CodeSingleToolLimit, Status: http.StatusBadRequest, Param: "tools",
 				Measured: a.MaxSingleToolBytes, Limit: l.maxSingleToolBytes, Tools: big,
-				Message: fmt.Sprintf("Single tool budget exceeded: %d tool(s) larger than %d bytes, largest %s at %d bytes.", len(big), l.maxSingleToolBytes, a.MaxSingleToolName, a.MaxSingleToolBytes),
+				Message:       fmt.Sprintf("Single tool budget exceeded: %d tool(s) larger than %d bytes, largest %s at %d bytes.", len(big), l.maxSingleToolBytes, a.MaxSingleToolName, a.MaxSingleToolBytes),
+				PublicMessage: fmt.Sprintf("Single tool budget exceeded: %d tool(s) larger than %d bytes, largest at %d bytes.", len(big), l.maxSingleToolBytes, a.MaxSingleToolBytes),
 			})
 		}
 	}
@@ -300,8 +303,9 @@ func (p *compiledProfile) checkToolNames(names []string, param, what string) (Vi
 	sort.Strings(blocked)
 	return Violation{
 		Code: CodeToolNotAllowed, Status: http.StatusForbidden, Param: param, Tools: blocked, Pattern: firstPattern,
-		Measured: int64(len(blocked)),
-		Message:  fmt.Sprintf("%s not allowed by profile %q (%s): %s.", what, p.name, firstPattern, summarizeNames(blocked, 10)),
+		Measured:      int64(len(blocked)),
+		Message:       fmt.Sprintf("%s not allowed by profile %q (%s): %s.", what, p.name, firstPattern, summarizeNames(blocked, 10)),
+		PublicMessage: fmt.Sprintf("%s not allowed by gateway policy.", what),
 	}, true
 }
 

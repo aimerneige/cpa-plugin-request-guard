@@ -52,6 +52,11 @@ func TestConfigValidation(t *testing.T) {
 		"duplicate rule":     "profiles:\n  p: {}\nrules:\n  - {name: a, profile: p}\n  - {name: a, profile: p}\n",
 		"bad scope":          "after_auth_terminate_scope: everything\n",
 		"empty tool pattern": "tools:\n  deny: ['']\n",
+		"empty match model":  "profiles:\n  p: {}\nrules:\n  - profile: p\n    match: {models: ['']}\n",
+		"empty match path":   "profiles:\n  p: {}\nrules:\n  - profile: p\n    match: {paths: ['  ']}\n",
+		"empty match proto":  "profiles:\n  p: {}\nrules:\n  - profile: p\n    match: {protocols: ['']}\n",
+		"nan token estimate": "token_estimate:\n  ascii_bytes_per_token: .nan\n",
+		"inf token estimate": "token_estimate:\n  non_ascii_runes_per_token: .inf\n",
 	}
 	for name, y := range bad {
 		if _, _, err := ParseConfig([]byte(y)); err == nil {

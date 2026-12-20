@@ -160,15 +160,18 @@ func (a *Analysis) analyzeObject(obj res, sourceFormat string, depth int) error 
 		return err
 	}
 	// Antigravity / Gemini CLI wrapper: {"model": ..., "project": ..., "request": {...}}.
+	// Do not return early so any policy-relevant fields placed alongside "request" are still inspected.
 	if depth == 0 && f[kRequest].IsObject() && !f[kContents].Exists() && !f[kMessages].Exists() && !f[kInput].Exists() {
 		inner := f[kRequest]
-		var probe [3]res
-		if err := fields(inner, probe[:], "contents", "systemInstruction", "system_instruction"); err != nil {
+		var probe [4]res
+		if err := fields(inner, probe[:], "contents", "systemInstruction", "system_instruction", "tools"); err != nil {
 			return err
 		}
-		if probe[0].Exists() || probe[1].Exists() || probe[2].Exists() || inner.Get("tools").Exists() {
+		if probe[0].Exists() || probe[1].Exists() || probe[2].Exists() || probe[3].Exists() {
 			a.Protocol = ProtocolAntigravity
-			return a.analyzeObject(inner, sourceFormat, depth+1)
+			if err := a.analyzeObject(inner, sourceFormat, depth+1); err != nil {
+				return err
+			}
 		}
 	}
 	if a.Protocol == ProtocolUnknown {
@@ -180,7 +183,7 @@ func (a *Analysis) analyzeObject(obj res, sourceFormat string, depth int) error 
 			return err
 		}
 	}
-	if v := f[kSystem]; v.Exists() && v.Type != gjson.Null {
+	if v := f[kSystem]; !isEmptyValue(v) {
 		blocks := int64(1)
 		if v.IsArray() {
 			blocks = arrayLen(v)
@@ -200,13 +203,19 @@ func (a *Analysis) analyzeObject(obj res, sourceFormat string, depth int) error 
 		a.MessageBytes += int64(len(v.Raw))
 	}
 	for _, v := range []res{f[kSystemInstruction], f[kSystemInstruction2]} {
-		if !v.Exists() || v.Type == gjson.Null {
+		if isEmptyValue(v) {
 			continue
 		}
 		var parts [1]res
 		if v.IsObject() {
 			if err := fields(v, parts[:], "parts"); err != nil {
 				return err
+			}
+			if parts[0].IsArray() && arrayLen(parts[0]) == 0 {
+				continue
+			}
+			if !parts[0].Exists() && isEmptyObject(v) {
+				continue
 			}
 		}
 		blocks := arrayLen(parts[0])
@@ -619,7 +628,7 @@ func (a *Analysis) parseTools(v res, depth int) error {
 			}
 			toolName = n[0].String()
 		}
-		if toolName == "" && !fn.Exists() && nested.IsArray() {
+		if !fn.Exists() && nested.IsArray() && depth < 3 {
 			err = a.parseTools(nested, depth+1)
 			return err == nil
 		}
@@ -649,12 +658,16 @@ func (a *Analysis) detectReasoning(f []res) error {
 	if s := strings.ToLower(f[kReasoningEffort].String()); s != "" && s != "none" {
 		a.HasReasoning = true
 	}
-	if v := f[kReasoning]; v.IsObject() {
-		var e [1]res
-		if err := fields(v, e[:], "effort"); err != nil {
+	if v := f[kReasoning]; v.IsObject() && !isEmptyObject(v) {
+		var e [2]res
+		if err := fields(v, e[:], "effort", "summary"); err != nil {
 			return err
 		}
-		if !strings.EqualFold(e[0].String(), "none") {
+		effort := strings.ToLower(e[0].String())
+		summary := strings.ToLower(e[1].String())
+		hasEffort := effort != "" && effort != "none"
+		hasSummary := summary != "" && summary != "none"
+		if hasEffort || hasSummary || (!e[0].Exists() && !e[1].Exists()) {
 			a.HasReasoning = true
 		}
 	}
@@ -727,6 +740,18 @@ func isEmptyValue(v res) bool {
 		return arrayLen(v) == 0
 	}
 	return false
+}
+
+func isEmptyObject(v res) bool {
+	if !v.IsObject() {
+		return false
+	}
+	empty := true
+	v.ForEach(func(_, _ res) bool {
+		empty = false
+		return false
+	})
+	return empty
 }
 
 // TokenEstimator implements a deliberately simple, tokenizer-free estimate:
